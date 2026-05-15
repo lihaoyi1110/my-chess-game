@@ -1,0 +1,19 @@
+body { display: flex; justify-content: center; background-color: #f0d9b5; }
+#game-board {
+    display: grid;
+    grid-template-columns: repeat(4, 60px);
+    gap: 8px;
+    margin-top: 50px;
+    padding: 10px;
+    background-color: #8b4513; /* 棋盘边框颜色 */
+    border-radius: 5px;
+}
+.cell {
+    width: 60px; height: 60px;
+    background-color: #deb887;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid #5d2e0a;
+    cursor: pointer;
+    font-size: 24px;
+    border-radius: 5px;
+}
