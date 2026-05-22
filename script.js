@@ -1,35 +1,567 @@
-const pieces = [
-    '帅', '仕', '仕', '相', '相', '车', '车', '马', '马', '炮', '炮', '兵', '兵', '兵', '兵', '兵',
-    '将', '士', '士', '象', '象', '车', '车', '马', '马', '炮', '炮', '卒', '卒', '卒', '卒', '卒'
-];
+// 1. 初始化 Socket（兼容单机/联机）
+let socket;
+try { socket = io(); } catch (e) { console.log("单机模式运行中"); }
 
-// 定义红方棋子集合
-const redPieces = ['帅', '仕', '相', '车', '马', '炮', '兵'];
+let myPlayerNumber = 0;
+let gameMode = '';
+let isAIMode = false; // 新增这一行
 
-function shuffle(array) {
-    for (let i = array.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [array[i], array[j]] = [array[j], array[i]];
-    }
-    return array;
+// 你的官方固定积分
+let redScore = 60;
+let blackScore = 60;
+
+let boardState = [];
+let selectedIndex = null;
+let currentPlayer = 0;
+let timeLeft = 10;
+let gameRunning = false;
+let timerInterval;
+
+// ========== 你定稿的【固定规则参数】==========
+const SCORE_RULE = {
+    '帅': 30, '将': 30,
+    '仕': 10, '士': 10,
+    '相': 5, '象': 5,
+    '车': 5,
+    '马': 5,
+    '炮': 5,
+    '兵': 2, '卒': 2
+};
+const POWER_RULE = {
+    '帅': 7, '将': 7,
+    '仕': 6, '士': 6,
+    '相': 5, '象': 5,
+    '车': 4,
+    '马': 3,
+    '炮': 2,
+    '兵': 1, '卒': 1
+};
+// ==========================================
+
+// 2. 页面加载完成绑定按钮
+document.addEventListener('DOMContentLoaded', () => {
+    // 等待页面完全加载后再绑定
+    setTimeout(() => {
+        let singleBtn = document.getElementById('btn-single');
+        let aiBtn = document.getElementById('btn-ai');
+        let multiBtn = document.getElementById('btn-multi');
+        
+        if (singleBtn) {
+            singleBtn.onclick = () => {
+                console.log("点击了双人对战");
+                setMode('single');
+            };
+        }
+        if (aiBtn) {
+            aiBtn.onclick = () => {
+                console.log("点击了人机对战");
+                setMode('ai');
+            };
+        }
+        if (multiBtn) {
+            multiBtn.onclick = () => {
+                console.log("点击了联机对战");
+                setMode('multi');
+            };
+        }
+    }, 100);
+});
+
+// 联机监听
+if (socket) {
+    socket.on('playerNumber', (num) => {
+        myPlayerNumber = num;
+    });
+
+    socket.on('gameStart', () => {
+        const overlay = document.getElementById('overlay');
+        if (overlay) overlay.style.display = 'none';
+        gameMode = 'multi';
+        gameRunning = true;
+        initGame();
+        // 开局初始化光圈
+updateBoardLight();
+    });
+
+    socket.on('opponentMove', (data) => {
+        applyRemoteMove(data);
+    });
 }
 
-const boardElement = document.getElementById('game-board');
-const shuffledPieces = shuffle([...pieces]);
-
-shuffledPieces.forEach((name) => {
-    const cell = document.createElement('div');
-    cell.className = 'cell';
-    cell.innerText = '?';
+function setMode(mode) {
+    console.log("设置模式:", mode);
+    gameMode = mode;
+    isAIMode = (mode === 'ai');
+    console.log("isAIMode:", isAIMode);
     
-    cell.onclick = () => {
-        if (cell.innerText === '?') {
-            cell.innerText = name;
-            cell.style.backgroundColor = '#fff'; // 翻开后背景变白
-            // 如果是红方棋子，字体变红；否则为黑色
-            cell.style.color = redPieces.includes(name) ? 'red' : 'black';
-            cell.style.fontWeight = 'bold';
+    if (mode === 'multi') {
+        let msgDom = document.getElementById('msg');
+        if (msgDom) msgDom.innerText = "等待对方加入...";
+    } else {
+        startGame();
+    }
+}
+
+function startGame() {
+    let overlay = document.getElementById('overlay');
+    if (overlay) overlay.style.display = 'none';
+    gameRunning = true;
+    initGame();
+}
+
+// 再来一局
+function restartGame() {
+    redScore = 60;
+    blackScore = 60;
+    currentPlayer = 0;
+    timeLeft = 10;
+    selectedIndex = null;
+    gameRunning = true;
+
+    document.getElementById("endOverlay").style.display = "none";
+    initGame();
+}
+
+function initGame() {
+    const pieces = [
+        '红帅', '红仕', '红仕', '红相', '红相', '红车', '红车', '红马', '红马', '红炮', '红炮', '红兵', '红兵', '红兵', '红兵', '红兵',
+        '黑将', '黑士', '黑士', '黑象', '黑象', '黑车', '黑车', '黑马', '黑马', '黑炮', '黑炮', '黑卒', '黑卒', '黑卒', '黑卒', '黑卒'
+    ];
+    boardState = pieces.sort(() => Math.random() - 0.5).map(name => ({
+        name,
+        team: name.startsWith('红') ? 0 : 1,
+        flipped: false
+    }));
+
+    currentPlayer = 0;
+    redScore = 60;
+    blackScore = 60;
+    selectedIndex = null;
+
+    updateStatus();
+    startTimer();
+    render();
+    // 开局初始化光圈
+updateBoardLight();
+}
+
+function startTimer() {
+    clearInterval(timerInterval);
+    timeLeft = 10;
+    timerInterval = setInterval(() => {
+        if (!gameRunning) return;
+        timeLeft--;
+        if (timeLeft < 0) {
+            completeTurn();
+            return;
         }
-    };
-    boardElement.appendChild(cell);
-});
+        updateStatus();
+    }, 1000);
+}
+
+function updateStatus() {
+    let turnDom = document.getElementById('turn');
+    let statusDom = document.getElementById('status');
+    if (turnDom) turnDom.innerText = (currentPlayer === 0 ? "红方" : "黑方");
+    if (statusDom) {
+        statusDom.innerHTML = `红方积分: ${redScore} | 黑方积分: ${blackScore} | 回合: ${currentPlayer === 0 ? "红" : "黑"} | 时间: ${timeLeft}s`;
+    }
+      // 新增：更新棋盘光圈
+    updateBoardLight();
+}
+
+// 炮隔一子跳吃
+function canCannonJump(fromIdx, toIdx) {
+    let r1 = Math.floor(fromIdx / 8), c1 = fromIdx % 8;
+    let r2 = Math.floor(toIdx / 8), c2 = toIdx % 8;
+    if (r1 !== r2 && c1 !== c2) return false;
+
+    let step = r1 === r2 ? (c2 > c1 ? 1 : -1) : (toIdx > fromIdx ? 8 : -8);
+    let count = 0, now = fromIdx + step;
+    while (now !== toIdx) {
+        if (boardState[now].name !== "") count++;
+        now += step;
+    }
+    return count === 1;
+}
+
+// 核心点击
+function handleCellClick(index) {
+    if (!gameRunning) return;
+
+    if (gameMode === 'multi' && myPlayerNumber !== 0) {
+        if (currentPlayer !== (myPlayerNumber - 1)) return;
+    }
+
+    let item = boardState[index];
+
+    // 翻暗子
+    if (!item.flipped) {
+        if (selectedIndex !== null) {
+            let fromName = boardState[selectedIndex].name.replace(/红|黑/g, '');
+            if (fromName !== "炮") {
+                selectedIndex = null;
+                render();
+                return;
+            }
+            if (!canCannonJump(selectedIndex, index)) {
+                selectedIndex = null;
+                render();
+                return;
+            }
+        }
+        item.flipped = true;
+
+        if (gameMode === 'multi') {
+            socket.emit('boardUpdate', {
+                type: 'flip',
+                index: index,
+                board: boardState,
+                redScore,
+                blackScore
+            });
+        }
+
+        checkWinCondition();
+        completeTurn();
+        render();
+        return;
+    }
+
+    // 选中己方棋子
+    if (item.flipped && item.team === currentPlayer) {
+        selectedIndex = (selectedIndex === index) ? null : index;
+        render();
+        return;
+    }
+
+    // 走子吃子
+    if (selectedIndex !== null) {
+        const from = boardState[selectedIndex];
+        const to = boardState[index];
+        const fromPure = from.name.replace(/红|黑/g, '');
+        const toPure = to.name.replace(/红|黑/g, '');
+
+        const diff = Math.abs(selectedIndex - index);
+        const isNeighbor = (diff === 1 && Math.floor(selectedIndex / 8) === Math.floor(index / 8)) || diff === 8;
+
+        let canMove = false;
+        let isPaoEat = false;
+
+        // 炮规则
+        if (fromPure === "炮") {
+            if (isNeighbor && to.name === "") {
+                canMove = true;
+            } else if (canCannonJump(selectedIndex, index) && to.flipped && from.team !== to.team) {
+                canMove = true;
+                isPaoEat = true;
+            }
+        } else {
+            if (isNeighbor) canMove = true;
+        }
+
+        if (!canMove) {
+            selectedIndex = null;
+            render();
+            return;
+        }
+
+        // 恢复规则：兵/卒 可以直接吃掉 帅/将
+if (toPure === '帅' || toPure === '将') {
+    // 兵卒随便吃，炮可以隔子吃，其余棋子一律不能吃
+    const canKillGeneral = (fromPure === '兵' || fromPure === '卒') || isPaoEat;
+    if (!canKillGeneral) {
+        selectedIndex = null;
+        render();
+        return;
+    }
+}
+
+// 移动
+if (to.name === '') {
+    boardState[index] = { ...from, flipped: true };
+    boardState[selectedIndex] = { name: '', team: -1, flipped: true };
+}
+// 吃子
+else if (to.flipped && from.team !== to.team) {
+    let isWin = false, isLose = false, isDraw = false;
+
+    // 🔴 修复：给兵||卒加上括号，明确优先级
+    if (((fromPure === '兵' || fromPure === '卒') && (toPure === '帅' || toPure === '将')) || isPaoEat) {
+        isWin = true;
+    } else if (POWER_RULE[fromPure] === POWER_RULE[toPure]) {
+        isDraw = true;
+    } else if (POWER_RULE[fromPure] > POWER_RULE[toPure]) {
+        isWin = true;
+    } else {
+        isLose = true;
+    }
+            if (isWin) {
+                let cut = SCORE_RULE[toPure];
+                if (from.team === 0) blackScore -= cut;
+                else redScore -= cut;
+                boardState[index] = { ...from };
+                boardState[selectedIndex] = { name: '', team: -1, flipped: true };
+            } else if (isDraw) {
+                let cutA = SCORE_RULE[fromPure];
+                let cutB = SCORE_RULE[toPure];
+                redScore -= cutA;
+                blackScore -= cutB;
+                boardState[index] = { name: '', team: -1, flipped: true };
+                boardState[selectedIndex] = { name: '', team: -1, flipped: true };
+            } else {
+                let cut = SCORE_RULE[fromPure];
+                if (from.team === 0) redScore -= cut;
+                else blackScore -= cut;
+                boardState[selectedIndex] = { name: '', team: -1, flipped: true };
+            }
+        }
+
+        // 联机同步
+        if (gameMode === 'multi') {
+            socket.emit('boardUpdate', {
+                type: 'move',
+                board: boardState,
+                redScore,
+                blackScore
+            });
+        }
+
+        selectedIndex = null;
+        checkWinCondition();
+        completeTurn();
+        render();
+    }
+}
+
+function checkWinCondition() {
+    if (redScore <= 0) { endGame("黑方"); return; }
+    if (blackScore <= 0) { endGame("红方"); return; }
+
+    let redAlive = boardState.filter(p => p.name.startsWith('红')).length;
+    let blackAlive = boardState.filter(p => p.name.startsWith('黑')).length;
+
+    if (redAlive === 0) endGame("黑方");
+    if (blackAlive === 0) endGame("红方");
+}
+
+// 游戏结束弹窗
+function endGame(winner) {
+    gameRunning = false;
+    clearInterval(timerInterval);
+
+    let endBox = document.getElementById("endOverlay");
+    let endText = document.getElementById("endWinnerText");
+    endText.innerText = winner + " 获胜！";
+    endBox.style.display = "flex";
+}
+
+function applyRemoteMove(data) {
+    if (data.board) {
+        boardState = JSON.parse(JSON.stringify(data.board));
+    }
+    if (data.type === 'flip') {
+        boardState[data.index].flipped = true;
+    }
+
+    redScore = data.redScore;
+    blackScore = data.blackScore;
+
+    checkWinCondition();
+    completeTurn();
+    render();
+}
+
+function completeTurn() {
+    currentPlayer = 1 - currentPlayer;
+    timeLeft = 10;
+    startTimer(); // 🔴 新增这一行：每次回合切换重启计时器
+    updateStatus();
+    render();
+}
+
+function render() {
+    const boardElement = document.getElementById('game-board');
+    if (!boardElement) return;
+    boardElement.innerHTML = '';
+    boardState.forEach((item, index) => {
+        const cell = document.createElement('div');
+        // ✅ 修复空白格：空的位置加 empty 类
+        const emptyClass = (item.name === '') ? 'empty' : '';
+        
+        cell.className = `cell ${emptyClass} ${item.flipped ? 'flipped' : 'hidden'} ${selectedIndex === index ? 'selected' : ''}`;
+        cell.innerText = item.flipped ? item.name.replace(/红|黑/g, '') : '';
+        if (item.flipped) cell.style.color = (item.team === 0) ? 'red' : 'black';
+        cell.onclick = () => handleCellClick(index);
+        boardElement.appendChild(cell);
+    });
+}
+// 统一控制棋盘光圈效果
+function updateBoardLight(){
+    let board = document.getElementById('game-board');
+    board.classList.remove('board-red-light','board-black-light','board-normal');
+
+    // 单机/人机模式：跟着回合变颜色
+    if(gameMode === 'single' || gameMode === 'ai'){ // 加了|| gameMode === 'ai'
+        if(currentPlayer === 0){
+            board.classList.add('board-red-light');
+        }else{
+            board.classList.add('board-black-light');
+        }
+    }
+    // 联机模式：固定自己阵营颜色
+    else if(gameMode === 'multi'){
+        if(myPlayerNumber === 1){
+            board.classList.add('board-red-light');
+        }else if(myPlayerNumber === 2){
+            board.classList.add('board-black-light');
+        }
+    }
+}
+// 🔴 保存原始completeTurn函数
+const originalCompleteTurn = completeTurn;
+
+// 🔴 重写completeTurn，人机模式用独立逻辑
+completeTurn = function() {
+    // 双人/联机模式：用你原始的正常逻辑
+    if (!isAIMode) {
+        originalCompleteTurn();
+        return;
+    }
+    
+    // 人机模式：自己的独立逻辑
+    currentPlayer = 1 - currentPlayer;
+    timeLeft = 10;
+    startTimer();
+    updateStatus();
+    selectedIndex = null;
+    render();
+    updateBoardLight();
+
+    // 轮到黑方触发AI
+    if (currentPlayer === 1 && gameRunning) {
+        setTimeout(aiAutoPlay, 1000);
+    }
+}
+
+// 🔴 纯AI函数，完全独立，不调用任何玩家代码
+// 🔴 升级后的智能AI：边翻边吃 + 优先吃高分 + 会用炮
+function aiAutoPlay() {
+    if (!gameRunning || currentPlayer !== 1 || !isAIMode) return;
+
+    // ========== 第一步：收集所有可用信息 ==========
+    let hiddenCells = []; // 暗子
+    let myPieces = [];    // 己方已翻开黑棋
+    let enemyPieces = []; // 对方已翻开红棋
+
+    for (let i = 0; i < boardState.length; i++) {
+        const piece = boardState[i];
+        if (!piece.flipped) {
+            hiddenCells.push(i);
+        } else if (piece.team === 1 && piece.name !== '') {
+            myPieces.push({
+                index: i,
+                name: piece.name.replace(/黑/g, ''),
+                power: POWER_RULE[piece.name.replace(/黑/g, '')]
+            });
+        } else if (piece.team === 0 && piece.name !== '') {
+            enemyPieces.push({
+                index: i,
+                name: piece.name.replace(/红/g, ''),
+                power: POWER_RULE[piece.name.replace(/红/g, '')],
+                score: SCORE_RULE[piece.name.replace(/红/g, '')]
+            });
+        }
+    }
+
+    // ========== 第二步：决策逻辑 ==========
+    // 1. 优先找可以直接吃的对方棋子（最高优先级）
+    let bestEat = null;
+    let maxScore = 0;
+
+    for (let my of myPieces) {
+        for (let enemy of enemyPieces) {
+            // 检查是否相邻
+            const diff = Math.abs(my.index - enemy.index);
+            const sameRow = Math.floor(my.index / 8) === Math.floor(enemy.index / 8);
+            const isNeighbor = (diff === 1 && sameRow) || diff === 8;
+
+            // 检查是否能吃
+            let canEat = false;
+            if (my.name === '炮') {
+                // 炮可以隔子吃
+                canEat = canCannonJump(my.index, enemy.index);
+            } else if (enemy.name === '帅' || enemy.name === '将') {
+                // 只有兵/卒和炮能吃帅/将
+                canEat = (my.name === '卒') || (my.name === '炮' && canCannonJump(my.index, enemy.index));
+            } else {
+                // 普通棋子：相邻且战力大于等于对方
+                canEat = isNeighbor && my.power >= enemy.power;
+            }
+
+            // 记录最高分的可吃棋子
+            if (canEat && enemy.score > maxScore) {
+                maxScore = enemy.score;
+                bestEat = {
+                    from: my.index,
+                    to: enemy.index,
+                    isPao: my.name === '炮'
+                };
+            }
+        }
+    }
+
+    // 如果有可以吃的棋子，直接吃（优先级最高）
+    if (bestEat !== null) {
+        selectedIndex = bestEat.from;
+        render();
+        setTimeout(() => {
+            handleCellClick(bestEat.to);
+        }, 300);
+        return;
+    }
+
+    // 2. 没有可吃的棋子，70%概率翻暗子，30%概率走棋
+    if (hiddenCells.length > 0 && Math.random() < 0.7) {
+        let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
+        handleCellClick(randomIndex);
+        return;
+    }
+
+    // 3. 走棋：优先走到安全的空格
+    if (myPieces.length === 0) {
+        completeTurn();
+        return;
+    }
+
+    // 随机选一个自己的棋子
+    let randomMy = myPieces[Math.floor(Math.random() * myPieces.length)];
+    let fromIndex = randomMy.index;
+    let validMoves = [];
+
+    // 找所有相邻空格
+    const directions = [-1, 1, -8, 8];
+    for (let dir of directions) {
+        let targetIndex = fromIndex + dir;
+        if (targetIndex < 0 || targetIndex >= 32) continue;
+        if (dir === -1 || dir === 1) {
+            if (Math.floor(fromIndex / 8) !== Math.floor(targetIndex / 8)) continue;
+        }
+        // 只走空格
+        if (boardState[targetIndex].name === '') {
+            validMoves.push(targetIndex);
+        }
+    }
+
+    if (validMoves.length > 0) {
+        let toIndex = validMoves[Math.floor(Math.random() * validMoves.length)];
+        selectedIndex = fromIndex;
+        render();
+        setTimeout(() => {
+            handleCellClick(toIndex);
+        }, 300);
+    } else {
+        // 没有可走的位置，直接切回合
+        completeTurn();
+    }
+}

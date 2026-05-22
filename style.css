@@ -1,19 +1,180 @@
-body { display: flex; justify-content: center; background-color: #f0d9b5; }
+body { 
+    display: flex; 
+    flex-direction: column; 
+    align-items: center; 
+    background-color: #e8d7b8;
+    /* 全局柔和页面渐变底色 */
+    background-image: radial-gradient(#f0e0c2, #dcc8a8);
+    font-family: "楷体", "微软雅黑", SimHei, sans-serif;
+    margin: 0;
+    padding: 20px 0;
+    min-height: 100vh;
+    box-sizing: border-box;
+}
+
+#status { 
+    margin: 20px 0; 
+    font-size: 20px; 
+    font-weight: bold;
+    color: #4a2c0f;
+    text-shadow: 1px 1px 2px #fff;
+    letter-spacing: 3px;
+    /* 状态栏圆角复古卡片 */
+    padding: 10px 25px;
+    background: rgba(255,255,255,0.25);
+    border-radius: 30px;
+    border: 1px solid rgba(90,56,24,0.3);
+}
+
+#overlay {
+    position: fixed; 
+    top: 0; left: 0; 
+    width: 100%; height: 100%;
+    background: rgba(0, 0, 0, 0.92);
+    color: #e6b800;
+    display: flex; 
+    flex-direction: column; 
+    justify-content: center; 
+    align-items: center;
+    z-index: 100;
+    backdrop-filter: blur(4px);
+}
+#overlay h1 { 
+    font-size: 52px; 
+    margin-bottom: 30px; 
+    text-shadow: 0 0 10px #e6b800, 2px 2px 4px #000;
+    font-weight: bold;
+    letter-spacing: 6px;
+}
+#overlay button { 
+    padding: 16px 45px; 
+    font-size: 22px; 
+    cursor: pointer;
+    background: linear-gradient(135deg,#b82b1d,#9c2014); 
+    color: white; 
+    border: none; 
+    border-radius: 15px;
+    box-shadow: 0 5px 0 #6b150c, 0 8px 15px rgba(0,0,0,0.3);
+    transition: all 0.12s ease;
+    margin: 8px 0;
+    letter-spacing: 2px;
+}
+#overlay button:hover{
+    filter: brightness(1.1);
+}
+#overlay button:active{
+    transform: translateY(3px);
+    box-shadow: 0 2px 0 #6b150c;
+}
+
+#endOverlay {
+    display:none;
+    position:fixed;
+    top:0;left:0;
+    width:100%;height:100%;
+    background:rgba(0,0,0,0.92);
+    backdrop-filter: blur(4px);
+    z-index:999;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+}
+#endWinnerText {
+    color:#fff;
+    font-size:42px;
+    margin-bottom:25px;
+    text-shadow: 0 0 12px #ffd700;
+    letter-spacing:4px;
+}
+#endOverlay button{
+    padding:15px 35px;
+    font-size:20px;
+    background: linear-gradient(135deg,#fff,#f0f0f0);
+    color:#4a2c0f;
+    border:none;
+    border-radius:12px;
+    cursor:pointer;
+    font-weight:bold;
+    box-shadow:0 4px 10px rgba(0,0,0,0.3);
+    transition: all 0.15s;
+}
+#endOverlay button:active{
+    transform: translateY(2px);
+}
+
+/* ========== 实木棋盘主体升级 ========== */
 #game-board {
     display: grid;
-    grid-template-columns: repeat(4, 60px);
-    gap: 8px;
-    margin-top: 50px;
-    padding: 10px;
-    background-color: #8b4513; /* 棋盘边框颜色 */
-    border-radius: 5px;
+    grid-template-columns: repeat(8, 60px); 
+    gap: 6px;
+    background-color: #8c5a2c;
+    padding: 22px;
+    border-radius: 12px;
+    border: 7px solid #5a3818;
+    /* 木纹深浅分层阴影 */
+    box-shadow: 
+        inset 0 0 18px rgba(0,0,0,0.35),
+        0 10px 25px rgba(0,0,0,0.45);
+    transition: all 0.35s ease;
 }
+
+/* 柔和扩散光晕 保留你最喜欢的效果 */
+.board-red-light{
+    box-shadow: 0 0 30px 12px rgba(255, 35, 35, 0.65) !important;
+    border-color: #bb1f1f !important;
+}
+.board-black-light{
+    box-shadow: 0 0 30px 12px rgba(25, 25, 55, 0.75) !important;
+    border-color: #151522 !important;
+}
+.board-normal{
+    box-shadow: inset 0 0 18px rgba(0,0,0,0.35), 0 10px 25px rgba(0,0,0,0.45);
+    border-color: #5a3818;
+}
+
+/* ========== 棋子精细化质感 ========== */
 .cell {
-    width: 60px; height: 60px;
-    background-color: #deb887;
-    display: flex; align-items: center; justify-content: center;
-    border: 2px solid #5d2e0a;
-    cursor: pointer;
-    font-size: 24px;
-    border-radius: 5px;
+    width: 60px; 
+    height: 60px;
+    display: flex; 
+    align-items: center; 
+    justify-content: center;
+    border-radius: 50%;
+    cursor: pointer; 
+    font-size: 26px; 
+    font-weight: bold;
+    user-select: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.cell:active{
+    transform: translateY(3px);
+}
+
+/* 暗棋背面复古纹理 */
+.hidden { 
+    background: linear-gradient(150deg,#a88056,#8c653e);
+    color: transparent;
+    border: 2px solid #6d4b28;
+    box-shadow: 0 4px 0 #b08e6c, 0 6px 10px rgba(0,0,0,0.22);
+}
+
+/* 明棋仿古瓷面质感 */
+.flipped { 
+    background: linear-gradient(150deg,#fff3e0,#e9d9bc);
+    border: 2px solid #c2a074;
+    box-shadow: 0 4px 0 #b08e6c, 0 6px 10px rgba(0,0,0,0.22);
+}
+
+/* 空白空位 纯棋盘底色 无任何棋子样式 */
+.cell.empty {
+    background-color: rgba(90, 56, 24, 0.25);
+    border: none;
+    box-shadow: none !important;
+    cursor: default;
+}
+
+/* 选中棋子高亮金光特效 */
+.selected { 
+    box-shadow: 0 0 15px 5px #ffd900, 0 4px 0 #b08e6c !important;
+    border: 2px solid #ffcc00 !important;
 }
