@@ -179,6 +179,7 @@ function canCannonJump(fromIdx, toIdx) {
     let step = r1 === r2 ? (c2 > c1 ? 1 : -1) : (toIdx > fromIdx ? 8 : -8);
     let count = 0, now = fromIdx + step;
     while (now !== toIdx) {
+        if (now < 0 || now >= 32) return false; // 防止越界
         if (boardState[now].name !== "") count++;
         now += step;
     }
@@ -189,10 +190,10 @@ function canCannonJump(fromIdx, toIdx) {
 function handleCellClick(index, isAICall = false) {
     if (!gameRunning) return;
 
-    // 人机模式：黑方回合禁止玩家点击，但允许 AI 调用
+    // 人机模式：黑方回合禁止玩家点击
     if (isAIMode && !isAICall && currentPlayer === 1) return;
 
-    // 联机模式权限（保持不变）
+    // 联机模式权限
     if (gameMode === 'multi' && myPlayerNumber !== 0) {
         if (currentPlayer !== (myPlayerNumber - 1)) return;
     }
@@ -234,6 +235,8 @@ function handleCellClick(index, isAICall = false) {
 
     // 选中己方棋子
     if (item.flipped && item.team === currentPlayer) {
+        let pureName = item.name.replace(/红|黑/g, '');
+       
         selectedIndex = (selectedIndex === index) ? null : index;
         render();
         return;
@@ -241,18 +244,19 @@ function handleCellClick(index, isAICall = false) {
 
     // 走子吃子
     if (selectedIndex !== null) {
-        const from = boardState[selectedIndex];
+         const from = boardState[selectedIndex];
         const to = boardState[index];
         const fromPure = from.name.replace(/红|黑/g, '');
         const toPure = to.name.replace(/红|黑/g, '');
-
+        
         const diff = Math.abs(selectedIndex - index);
-        const isNeighbor = (diff === 1 && Math.floor(selectedIndex / 8) === Math.floor(index / 8)) || diff === 8;
+        // 相邻判断：同行差1 或 同列差8
+        const sameRow = Math.floor(selectedIndex / 8) === Math.floor(index / 8);
+        const isNeighbor = (diff === 1 && sameRow) || diff === 8;
 
         let canMove = false;
         let isPaoEat = false;
 
-        // 炮规则
         if (fromPure === "炮") {
             if (isNeighbor && to.name === "") {
                 canMove = true;
@@ -267,39 +271,38 @@ function handleCellClick(index, isAICall = false) {
         if (!canMove) {
             selectedIndex = null;
             render();
+            if (isAICall) completeTurn();
             return;
         }
 
-        // 恢复规则：兵/卒 可以直接吃掉 帅/将
-if (toPure === '帅' || toPure === '将') {
-    // 兵卒随便吃，炮可以隔子吃，其余棋子一律不能吃
-    const canKillGeneral = (fromPure === '兵' || fromPure === '卒') || isPaoEat;
-    if (!canKillGeneral) {
-        selectedIndex = null;
-        render();
-        return;
-    }
-}
+        // 兵/卒吃帅/将的特殊规则
+        if (toPure === '帅' || toPure === '将') {
+            const canKillGeneral = (fromPure === '兵' || fromPure === '卒') || isPaoEat;
+            if (!canKillGeneral) {
+                selectedIndex = null;
+                render();
+                if (isAICall) completeTurn();
+                return;
+            }
+        }
 
-// 移动
-if (to.name === '') {
-    boardState[index] = { ...from, flipped: true };
-    boardState[selectedIndex] = { name: '', team: -1, flipped: true };
-}
-// 吃子
-else if (to.flipped && from.team !== to.team) {
-    let isWin = false, isLose = false, isDraw = false;
+        // 移动
+        if (to.name === '') {
+            boardState[index] = { ...from, flipped: true };
+            boardState[selectedIndex] = { name: '', team: -1, flipped: true };
+        }
+        // 吃子
+        else if (to.flipped && from.team !== to.team) {
+            let isWin = false, isDraw = false;
 
-    // 🔴 修复：给兵||卒加上括号，明确优先级
-    if (((fromPure === '兵' || fromPure === '卒') && (toPure === '帅' || toPure === '将')) || isPaoEat) {
-        isWin = true;
-    } else if (POWER_RULE[fromPure] === POWER_RULE[toPure]) {
-        isDraw = true;
-    } else if (POWER_RULE[fromPure] > POWER_RULE[toPure]) {
-        isWin = true;
-    } else {
-        isLose = true;
-    }
+            if (((fromPure === '兵' || fromPure === '卒') && (toPure === '帅' || toPure === '将')) || isPaoEat) {
+                isWin = true;
+            } else if (POWER_RULE[fromPure] === POWER_RULE[toPure]) {
+                isDraw = true;
+            } else if (POWER_RULE[fromPure] > POWER_RULE[toPure]) {
+                isWin = true;
+            }
+
             if (isWin) {
                 let cut = SCORE_RULE[toPure];
                 if (from.team === 0) blackScore -= cut;
@@ -313,7 +316,7 @@ else if (to.flipped && from.team !== to.team) {
                 blackScore -= cutB;
                 boardState[index] = { name: '', team: -1, flipped: true };
                 boardState[selectedIndex] = { name: '', team: -1, flipped: true };
-            } else {
+            } else { // 攻击失败，被反吃
                 let cut = SCORE_RULE[fromPure];
                 if (from.team === 0) redScore -= cut;
                 else blackScore -= cut;
@@ -321,7 +324,6 @@ else if (to.flipped && from.team !== to.team) {
             }
         }
 
-        // 联机同步
         if (gameMode === 'multi') {
             socket.emit('boardUpdate', {
                 type: 'move',
@@ -449,123 +451,141 @@ completeTurn = function() {
 }
 
 // 🔴 纯AI函数，完全独立，不调用任何玩家代码
-// 🔴 升级后的智能AI：边翻边吃 + 优先吃高分 + 会用炮
 function aiAutoPlay() {
     if (!gameRunning || currentPlayer !== 1 || !isAIMode) return;
 
-    // ========== 第一步：收集所有可用信息 ==========
-    let hiddenCells = []; // 暗子
-    let myPieces = [];    // 己方已翻开黑棋
-    let enemyPieces = []; // 对方已翻开红棋
-
-    for (let i = 0; i < boardState.length; i++) {
-        const piece = boardState[i];
-        if (!piece.flipped) {
-            hiddenCells.push(i);
-        } else if (piece.team === 1 && piece.name !== '') {
-            myPieces.push({
-                index: i,
-                name: piece.name.replace(/黑/g, ''),
-                power: POWER_RULE[piece.name.replace(/黑/g, '')]
-            });
-        } else if (piece.team === 0 && piece.name !== '') {
-            enemyPieces.push({
-                index: i,
-                name: piece.name.replace(/红/g, ''),
-                power: POWER_RULE[piece.name.replace(/红/g, '')],
-                score: SCORE_RULE[piece.name.replace(/红/g, '')]
-            });
+    let aiTimer = setTimeout(() => {
+        if (currentPlayer === 1 && gameRunning) {
+            console.log("AI 超时，强制切换回合");
+            completeTurn();
         }
-    }
+    }, 5000);
 
-    // ========== 第二步：决策逻辑 ==========
-    // 1. 优先找可以直接吃的对方棋子（最高优先级）
-    let bestEat = null;
-    let maxScore = 0;
+    try {
+        let hiddenCells = [];
+        let myPieces = [];
+        let enemyPieces = [];
 
-    for (let my of myPieces) {
-        for (let enemy of enemyPieces) {
-            // 检查是否相邻
-            const diff = Math.abs(my.index - enemy.index);
-            const sameRow = Math.floor(my.index / 8) === Math.floor(enemy.index / 8);
-            const isNeighbor = (diff === 1 && sameRow) || diff === 8;
+        for (let i = 0; i < boardState.length; i++) {
+            const piece = boardState[i];
+            if (!piece.flipped) {
+                hiddenCells.push(i);
+            } else if (piece.team === 1 && piece.name !== '') {
+                let pureName = piece.name.replace(/黑/g, '');
+                if (pureName === '将') continue;
+                myPieces.push({
+                    index: i,
+                    name: pureName,
+                    power: POWER_RULE[pureName]
+                });
+            } else if (piece.team === 0 && piece.name !== '') {
+                enemyPieces.push({
+                    index: i,
+                    name: piece.name.replace(/红/g, ''),
+                    power: POWER_RULE[piece.name.replace(/红/g, '')],
+                    score: SCORE_RULE[piece.name.replace(/红/g, '')]
+                });
+            }
+        }
 
-            // 检查是否能吃
-            let canEat = false;
-            if (my.name === '炮') {
-                // 炮可以隔子吃
-                canEat = canCannonJump(my.index, enemy.index);
-            } else if (enemy.name === '帅' || enemy.name === '将') {
-                // 只有兵/卒和炮能吃帅/将
-                canEat = (my.name === '卒') || (my.name === '炮' && canCannonJump(my.index, enemy.index));
+        // 1. 优先吃子
+        let bestEat = null;
+        let maxScore = 0;
+
+        for (let my of myPieces) {
+            for (let enemy of enemyPieces) {
+                const diff = Math.abs(my.index - enemy.index);
+                const sameRow = Math.floor(my.index / 8) === Math.floor(enemy.index / 8);
+                const isNeighbor = (diff === 1 && sameRow) || diff === 8;
+
+                let canEat = false;
+                if (my.name === '炮') {
+                    canEat = canCannonJump(my.index, enemy.index);
+                } else if (enemy.name === '帅' || enemy.name === '将') {
+                    // ✅ 卒必须相邻才能吃帅/将，炮必须隔子跳吃
+                    canEat = (my.name === '卒' && isNeighbor) || (my.name === '炮' && canCannonJump(my.index, enemy.index));
+                } else {
+                    canEat = isNeighbor && my.power >= enemy.power;
+                }
+
+                if (canEat && enemy.score > maxScore) {
+                    maxScore = enemy.score;
+                    bestEat = {
+                        from: my.index,
+                        to: enemy.index
+                    };
+                }
+            }
+        }
+
+        if (bestEat !== null) {
+            selectedIndex = bestEat.from;
+            render();
+            setTimeout(() => {
+                clearTimeout(aiTimer);
+                handleCellClick(bestEat.to, true);
+            }, 300);
+            return;
+        }
+
+        // 2. 翻暗子
+        if (hiddenCells.length > 0 && Math.random() < 0.85) {
+            let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
+            clearTimeout(aiTimer);
+            handleCellClick(randomIndex, true);
+            return;
+        }
+
+        // 3. 走棋
+        if (myPieces.length === 0) {
+            if (hiddenCells.length > 0) {
+                let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
+                clearTimeout(aiTimer);
+                handleCellClick(randomIndex, true);
             } else {
-                // 普通棋子：相邻且战力大于等于对方
-                canEat = isNeighbor && my.power >= enemy.power;
+                clearTimeout(aiTimer);
+                completeTurn();
             }
+            return;
+        }
 
-            // 记录最高分的可吃棋子
-            if (canEat && enemy.score > maxScore) {
-                maxScore = enemy.score;
-                bestEat = {
-                    from: my.index,
-                    to: enemy.index,
-                    isPao: my.name === '炮'
-                };
+        let randomMy = myPieces[Math.floor(Math.random() * myPieces.length)];
+        let fromIndex = randomMy.index;
+        let validMoves = [];
+
+        const directions = [-1, 1, -8, 8];
+        for (let dir of directions) {
+            let targetIndex = fromIndex + dir;
+            if (targetIndex < 0 || targetIndex >= 32) continue;
+            if (dir === -1 || dir === 1) {
+                if (Math.floor(fromIndex / 8) !== Math.floor(targetIndex / 8)) continue;
+            }
+            if (boardState[targetIndex].name === '') {
+                validMoves.push(targetIndex);
             }
         }
-    }
 
-    // 如果有可以吃的棋子，直接吃（优先级最高）
-    if (bestEat !== null) {
-        selectedIndex = bestEat.from;
-        render();
-        setTimeout(() => {
-            handleCellClick(bestEat.to, true);
-        }, 300);
-        return;
-    }
-
-    // 2. 没有可吃的棋子，70%概率翻暗子，30%概率走棋
-    if (hiddenCells.length > 0 && Math.random() < 0.7) {
-        let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
-        handleCellClick(randomIndex, true);
-        return;
-    }
-
-    // 3. 走棋：优先走到安全的空格
-    if (myPieces.length === 0) {
-        completeTurn();
-        return;
-    }
-
-    // 随机选一个自己的棋子
-    let randomMy = myPieces[Math.floor(Math.random() * myPieces.length)];
-    let fromIndex = randomMy.index;
-    let validMoves = [];
-
-    // 找所有相邻空格
-    const directions = [-1, 1, -8, 8];
-    for (let dir of directions) {
-        let targetIndex = fromIndex + dir;
-        if (targetIndex < 0 || targetIndex >= 32) continue;
-        if (dir === -1 || dir === 1) {
-            if (Math.floor(fromIndex / 8) !== Math.floor(targetIndex / 8)) continue;
+        if (validMoves.length > 0) {
+            let toIndex = validMoves[Math.floor(Math.random() * validMoves.length)];
+            selectedIndex = fromIndex;
+            render();
+            setTimeout(() => {
+                clearTimeout(aiTimer);
+                handleCellClick(toIndex, true);
+            }, 300);
+        } else {
+            if (hiddenCells.length > 0) {
+                let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
+                clearTimeout(aiTimer);
+                handleCellClick(randomIndex, true);
+            } else {
+                clearTimeout(aiTimer);
+                completeTurn();
+            }
         }
-        // 只走空格
-        if (boardState[targetIndex].name === '') {
-            validMoves.push(targetIndex);
-        }
-    }
-
-    if (validMoves.length > 0) {
-        let toIndex = validMoves[Math.floor(Math.random() * validMoves.length)];
-        selectedIndex = fromIndex;
-        render();
-        setTimeout(() => {
-            handleCellClick(toIndex, true);
-        }, 300);
-    } else {
-        // 没有可走的位置，直接切回合
+    } catch (err) {
+        console.error("AI 出错:", err);
+        clearTimeout(aiTimer);
         completeTurn();
     }
 }
