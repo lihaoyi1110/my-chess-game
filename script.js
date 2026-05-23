@@ -186,9 +186,13 @@ function canCannonJump(fromIdx, toIdx) {
 }
 
 // 核心点击
-function handleCellClick(index) {
+function handleCellClick(index, isAICall = false) {
     if (!gameRunning) return;
 
+    // 人机模式：黑方回合禁止玩家点击，但允许 AI 调用
+    if (isAIMode && !isAICall && currentPlayer === 1) return;
+
+    // 联机模式权限（保持不变）
     if (gameMode === 'multi' && myPlayerNumber !== 0) {
         if (currentPlayer !== (myPlayerNumber - 1)) return;
     }
@@ -516,7 +520,7 @@ function aiAutoPlay() {
         selectedIndex = bestEat.from;
         render();
         setTimeout(() => {
-            handleCellClick(bestEat.to);
+            handleCellClick(bestEat.to, true);
         }, 300);
         return;
     }
@@ -524,7 +528,7 @@ function aiAutoPlay() {
     // 2. 没有可吃的棋子，70%概率翻暗子，30%概率走棋
     if (hiddenCells.length > 0 && Math.random() < 0.7) {
         let randomIndex = hiddenCells[Math.floor(Math.random() * hiddenCells.length)];
-        handleCellClick(randomIndex);
+        handleCellClick(randomIndex, true);
         return;
     }
 
@@ -558,7 +562,7 @@ function aiAutoPlay() {
         selectedIndex = fromIndex;
         render();
         setTimeout(() => {
-            handleCellClick(toIndex);
+            handleCellClick(toIndex, true);
         }, 300);
     } else {
         // 没有可走的位置，直接切回合
